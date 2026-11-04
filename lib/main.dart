@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/theme/app_theme.dart';
-import 'features/calculator/presentation/screens/commission_calculator_screen.dart';
+import 'features/home/presentation/screens/home_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  // Barra de estado transparente con iconos oscuros sobre fondo blanco
+
+  // Configuración de barra de estado y navegación para fondo blanco limpio
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -19,7 +19,7 @@ void main() {
   runApp(const LoopaApp());
 }
 
-/// Aplicación principal Loopa para dueños de tiendas con ventas recurrentes.
+/// Aplicación principal Loopa: Datáfono digital para comercios recurrentes.
 class LoopaApp extends StatelessWidget {
   const LoopaApp({super.key});
 
@@ -29,7 +29,7 @@ class LoopaApp extends StatelessWidget {
       title: 'Loopa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: const CommissionCalculatorScreen(),
+      home: const HomeScreen(),
     );
   }
 }

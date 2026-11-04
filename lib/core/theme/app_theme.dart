@@ -3,7 +3,7 @@ import '../constants/app_colors.dart';
 import '../constants/app_dimensions.dart';
 
 /// Configuración del tema visual de Loopa.
-/// 
+///
 /// Garantiza fondo blanco inmaculado y azul pastel con contraste WCAG
 /// para botones, barras de navegación y acentos principales.
 class AppTheme {
@@ -64,27 +64,36 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
           ),
-          textStyle: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.surface,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderLight, width: 1.2),
+          borderSide: const BorderSide(
+            color: AppColors.borderLight,
+            width: 1.2,
+          ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderLight, width: 1.2),
+          borderSide: const BorderSide(
+            color: AppColors.borderLight,
+            width: 1.2,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(color: AppColors.borderFocus, width: 2.0),
+          borderSide: const BorderSide(
+            color: AppColors.borderFocus,
+            width: 2.0,
+          ),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
@@ -95,7 +104,7 @@ class AppTheme {
           fontSize: 15,
         ),
       ),
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: AppColors.surfaceCard,
         elevation: 0,
         shape: RoundedRectangleBorder(
