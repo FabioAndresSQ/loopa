@@ -2,10 +2,7 @@ import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_dimensions.dart';
 
-/// Configuración del tema visual de Loopa.
-///
-/// Garantiza fondo blanco inmaculado y azul pastel con contraste WCAG
-/// para botones, barras de navegación y acentos principales.
+/// Tema minimalista blanco de Loopa inspirado en /public/demo.
 class AppTheme {
   AppTheme._();
 
@@ -13,110 +10,91 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: AppColors.background,
+      scaffoldBackgroundColor: AppColors.scaffoldBackground,
       colorScheme: const ColorScheme(
         brightness: Brightness.light,
-        primary: AppColors.primaryBlue,
-        onPrimary: AppColors.textOnPrimary,
-        primaryContainer: AppColors.primaryBlueSoft,
-        onPrimaryContainer: AppColors.primaryBlue,
-        secondary: AppColors.primaryBlueLight,
-        onSecondary: AppColors.textOnPrimary,
+        primary: AppColors.ink,
+        onPrimary: Colors.white,
+        primaryContainer: AppColors.surface,
+        onPrimaryContainer: AppColors.ink,
+        secondary: AppColors.inkMuted,
+        onSecondary: Colors.white,
         surface: AppColors.surface,
-        onSurface: AppColors.textPrimary,
+        onSurface: AppColors.ink,
         error: AppColors.error,
         onError: Colors.white,
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.background,
+        backgroundColor: Color(0xE0FAFAFA),
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: true,
-        iconTheme: IconThemeData(color: AppColors.textPrimary),
+        centerTitle: false,
+        iconTheme: IconThemeData(color: AppColors.ink),
         titleTextStyle: TextStyle(
-          color: AppColors.textPrimary,
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.2,
+          color: AppColors.ink,
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.3,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: AppColors.borderLight, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.primaryBlue,
-          foregroundColor: AppColors.textOnPrimary,
+          backgroundColor: AppColors.ink,
+          foregroundColor: Colors.white,
           elevation: 0,
-          padding: AppDimensions.buttonPadding,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
           ),
           textStyle: const TextStyle(
-            fontSize: 16,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
-            letterSpacing: 0.1,
+            letterSpacing: -0.1,
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.primaryBlue,
-          side: const BorderSide(color: AppColors.primaryBlue, width: 1.5),
-          padding: AppDimensions.buttonPadding,
+          foregroundColor: AppColors.ink,
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: AppColors.borderStrong, width: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+            borderRadius: BorderRadius.circular(10),
           ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surface,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
-        ),
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        hintStyle: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
+        labelStyle: const TextStyle(color: AppColors.inkMuted, fontSize: 12),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(
-            color: AppColors.borderLight,
-            width: 1.2,
-          ),
+          borderRadius: BorderRadius.circular(11),
+          borderSide: const BorderSide(color: AppColors.borderStrong, width: 1),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(
-            color: AppColors.borderLight,
-            width: 1.2,
-          ),
+          borderRadius: BorderRadius.circular(11),
+          borderSide: const BorderSide(color: AppColors.borderStrong, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(
-            color: AppColors.borderFocus,
-            width: 2.0,
-          ),
+          borderRadius: BorderRadius.circular(11),
+          borderSide: const BorderSide(color: AppColors.ink, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          borderSide: const BorderSide(color: AppColors.error, width: 1.5),
+          borderRadius: BorderRadius.circular(11),
+          borderSide: const BorderSide(color: AppColors.error, width: 1.2),
         ),
-        hintStyle: const TextStyle(
-          color: AppColors.textSecondary,
-          fontSize: 15,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: AppColors.surfaceCard,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
-          side: const BorderSide(color: AppColors.borderLight, width: 1),
-        ),
-        margin: EdgeInsets.zero,
-      ),
-      dividerTheme: const DividerThemeData(
-        color: AppColors.borderLight,
-        thickness: 1,
-        space: 24,
       ),
     );
   }
