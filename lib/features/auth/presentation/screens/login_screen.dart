@@ -3,12 +3,16 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/state/loopa_store.dart';
 import '../../../../ui/widgets/loopa_logo_loader.dart';
+import '../../../../ui/widgets/loopa_qr_zoom.dart';
 import '../../../home/presentation/screens/home_screen.dart';
 
-/// Vista de Login conectada al GatewayLoopa (POST /api/v1/auth/login)
-/// usando únicamente usuario y contraseña.
+/// Vista de Login conectada al GatewayLoopa con persistencia de sesión,
+/// acceso rápido para comercio registrado, soporte offline cuando no hay internet
+/// y opción para ingresar con otro comercio.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final bool skipAutoRestore;
+
+  const LoginScreen({super.key, this.skipAutoRestore = false});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -23,9 +27,13 @@ class _LoginScreenState extends State<LoginScreen> {
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
 
+  bool _checkingSession = true;
   bool _submitting = false;
   bool _postLoginLoading = false;
   bool _obscurePass = true;
+  bool _rememberPass = true;
+  bool _usingOtherCommerce = false;
+  SavedCommerceAccount? _remembered;
   String? _errorMsg;
   int _phraseIndex = 0;
   Timer? _phraseTimer;
@@ -33,7 +41,7 @@ class _LoginScreenState extends State<LoginScreen> {
   static const _phrases = [
     'Cobra inmediato con códigos QR dinámicos Bre-B y PSE Openpay.',
     'Controla inventario en tiempo real y vende desde cualquier dispositivo.',
-    'Al iniciar sesión sincronizamos automáticamente tu comercio y parámetros.',
+    'Soporte offline inteligente para seguir cobrando aunque falle internet.',
   ];
 
   @override
@@ -43,6 +51,31 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() => _phraseIndex = (_phraseIndex + 1) % _phrases.length);
     });
+    _bootstrapLogin();
+  }
+
+  Future<void> _bootstrapLogin() async {
+    final store = LoopaStore.instance;
+    if (!widget.skipAutoRestore) {
+      final restored = await store.tryRestoreSession();
+      if (restored && mounted) {
+        _navigateToHome(isOffline: store.isOfflineSession);
+        return;
+      }
+    }
+    final saved = await store.getRememberedAccount();
+    if (!mounted) return;
+    setState(() {
+      _remembered = saved;
+      _checkingSession = false;
+      if (saved != null && !_usingOtherCommerce) {
+        _userCtrl.text = saved.username;
+        if (saved.rememberPassword && (saved.savedPassword ?? '').isNotEmpty) {
+          _passCtrl.text = saved.savedPassword!;
+        }
+        _rememberPass = saved.rememberPassword;
+      }
+    });
   }
 
   @override
@@ -51,6 +84,52 @@ class _LoginScreenState extends State<LoginScreen> {
     _userCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
+  }
+
+  void _switchToOtherCommerce() {
+    setState(() {
+      _usingOtherCommerce = true;
+      _errorMsg = null;
+      _userCtrl.clear();
+      _passCtrl.clear();
+    });
+  }
+
+  void _useSavedCommerce() {
+    if (_remembered == null) return;
+    setState(() {
+      _usingOtherCommerce = false;
+      _errorMsg = null;
+      _userCtrl.text = _remembered!.username;
+      _passCtrl.text = _remembered!.savedPassword ?? '';
+      _rememberPass = _remembered!.rememberPassword;
+    });
+  }
+
+  void _navigateToHome({required bool isOffline}) {
+    LoopaToast.show(
+      context,
+      isOffline
+          ? '¡Acceso sin conexión activado para ${LoopaStore.instance.commerceName}!'
+          : '¡Bienvenido a ${LoopaStore.instance.commerceName}!',
+      type: isOffline ? LoopaToastType.warning : LoopaToastType.success,
+    );
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 420),
+        pageBuilder: (_, _, _) => const HomeScreen(),
+        transitionsBuilder: (_, anim, _, child) {
+          final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _submitLogin() async {
@@ -71,31 +150,12 @@ class _LoginScreenState extends State<LoginScreen> {
           baseUrl: _gatewayUrl,
           user: _userCtrl.text,
           password: _passCtrl.text,
+          rememberPassword: _rememberPass,
         ),
-        Future.delayed(const Duration(milliseconds: 950)),
+        Future.delayed(const Duration(milliseconds: 780)),
       ]);
       if (!mounted) return;
-      LoopaToast.show(
-        context,
-        '¡Bienvenido a ${LoopaStore.instance.commerceName}!',
-        type: LoopaToastType.success,
-      );
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          transitionDuration: const Duration(milliseconds: 420),
-          pageBuilder: (_, _, _) => const HomeScreen(),
-          transitionsBuilder: (_, anim, _, child) {
-            final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-            return FadeTransition(
-              opacity: curved,
-              child: SlideTransition(
-                position: Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero).animate(curved),
-                child: child,
-              ),
-            );
-          },
-        ),
-      );
+      _navigateToHome(isOffline: LoopaStore.instance.isOfflineSession);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -109,23 +169,33 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
+    final width = MediaQuery.sizeOf(context).width;
+    final isDesktop = width >= 980;
+    final isTablet = width >= 600 && width < 980;
+    final kbBottom = MediaQuery.viewInsetsOf(context).bottom;
 
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       body: LoopaAmbientBackground(
         child: Stack(
           children: [
             SafeArea(
               child: Center(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.symmetric(horizontal: isDesktop ? 40 : 18, vertical: 28),
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    isDesktop ? 40 : (isTablet ? 32 : 18),
+                    24,
+                    isDesktop ? 40 : (isTablet ? 32 : 18),
+                    28 + kbBottom,
+                  ),
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: isDesktop ? 1140 : 440),
+                    constraints: BoxConstraints(maxWidth: isDesktop ? 1140 : (isTablet ? 740 : 450)),
                     child: isDesktop
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              Expanded(flex: 11, child: _buildHero(isDesktop: true)),
+                              Expanded(flex: 11, child: _buildHero(isDesktop: true, isTablet: false)),
                               const SizedBox(width: 52),
                               Expanded(flex: 9, child: _buildLoginCard()),
                             ],
@@ -133,7 +203,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildHero(isDesktop: false),
+                              _buildHero(isDesktop: false, isTablet: isTablet),
                               const SizedBox(height: 20),
                               _buildLoginCard(),
                             ],
@@ -142,11 +212,18 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
+            if (_checkingSession)
+              const Positioned.fill(
+                child: LoopaLoadingOverlay(
+                  title: 'Verificando sesión...',
+                  subtitle: 'Comprobando credenciales guardadas y conectividad.',
+                ),
+              ),
             if (_postLoginLoading)
               Positioned.fill(
                 child: LoopaLoadingOverlay(
                   title: 'Cargando tu comercio...',
-                  subtitle: 'Validando sesión y trayendo catálogo, parámetros y ventas desde GatewayLoopa.',
+                  subtitle: 'Validando sesión y trayendo catálogo, parámetros y ventas.',
                   steps: const ['Sesión segura', 'Datos del comercio', 'Catálogo POS'],
                 ),
               ),
@@ -156,15 +233,10 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildHero({required bool isDesktop}) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 520),
-      curve: Curves.easeOutCubic,
-      builder: (_, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(offset: Offset(0, (1 - t) * 16), child: child),
-      ),
+  Widget _buildHero({required bool isDesktop, required bool isTablet}) {
+    final wide = isDesktop || isTablet;
+    return LoopaStaggeredEntrance(
+      delayMs: 40,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -190,13 +262,13 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 18),
-          LoopaLogoLoader(width: isDesktop ? 226 : 190, height: isDesktop ? 86 : 74),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
+          LoopaLogoLoader(width: wide ? 220 : 186, height: wide ? 84 : 72),
+          const SizedBox(height: 12),
           Text(
             'Bienvenido a Loopa.',
             style: TextStyle(
-              fontSize: isDesktop ? 46 : 32,
+              fontSize: isDesktop ? 46 : (isTablet ? 38 : 31),
               fontWeight: FontWeight.w800,
               letterSpacing: -1.2,
               height: 1.05,
@@ -210,18 +282,18 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Text(
               _phrases[_phraseIndex],
               key: ValueKey(_phraseIndex),
-              style: TextStyle(fontSize: isDesktop ? 15.5 : 13.5, color: AppColors.inkMuted, height: 1.5),
+              style: TextStyle(fontSize: wide ? 15 : 13.5, color: AppColors.inkMuted, height: 1.5),
             ),
           ),
-          if (isDesktop) ...[
-            const SizedBox(height: 26),
+          if (wide) ...[
+            const SizedBox(height: 22),
             Row(
               children: [
                 Expanded(child: _metricPill(Icons.qr_code_2_rounded, 'QR Inmediato', 'Bre-B · Nequi · Daviplata')),
                 const SizedBox(width: 12),
-                Expanded(child: _metricPill(Icons.storefront_outlined, 'Cero Hardware', 'Web y Móvil unificados')),
+                Expanded(child: _metricPill(Icons.offline_bolt_outlined, 'Acceso Offline', 'Cobra sin internet')),
                 const SizedBox(width: 12),
-                Expanded(child: _metricPill(Icons.verified_outlined, 'CRM Multi-Tenant', 'Sincronizado 24/7')),
+                Expanded(child: _metricPill(Icons.star_outline_rounded, 'Reseñas + NFC', 'Google Reviews en vivo')),
               ],
             ),
           ],
@@ -252,16 +324,13 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildLoginCard() {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 600),
-      curve: Curves.easeOutCubic,
-      builder: (_, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(offset: Offset(0, (1 - t) * 20), child: child),
-      ),
+    final hasSaved = _remembered != null && !_usingOtherCommerce;
+    final saved = _remembered;
+
+    return LoopaStaggeredEntrance(
+      delayMs: 120,
       child: Container(
-        padding: const EdgeInsets.all(26),
+        padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.98),
           borderRadius: BorderRadius.circular(24),
@@ -279,21 +348,72 @@ class _LoginScreenState extends State<LoginScreen> {
                 const LoopaIsologoBadge(height: 30, showWordmark: false),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(999)),
-                  child: const Text('Acceso Comercio', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.inkMuted)),
+                  decoration: BoxDecoration(
+                    color: hasSaved ? AppColors.successSoft : AppColors.surface,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    hasSaved ? 'Comercio Recordado · Offline Ready' : 'Acceso Comercio',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: hasSaved ? AppColors.success : AppColors.inkMuted,
+                    ),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 16),
-            const Text('Inicia sesión en Loopa', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
-            const SizedBox(height: 4),
-            const Text(
-              'Ingresa con tu usuario y contraseña. Tu comercio y configuración se cargan automáticamente.',
-              style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted, height: 1.4),
-            ),
-            const SizedBox(height: 20),
+            if (hasSaved && saved != null) ...[
+              // Tarjeta destacada del comercio registrado al principio del login
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.borderStrong),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(color: AppColors.ink, borderRadius: BorderRadius.circular(12)),
+                      alignment: Alignment.center,
+                      child: Text(
+                        saved.commerceName.trim().isNotEmpty
+                            ? saved.commerceName.trim().substring(0, saved.commerceName.trim().length >= 2 ? 2 : 1).toUpperCase()
+                            : 'LP',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(saved.commerceName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis),
+                          Text('Usuario: ${saved.username}', style: const TextStyle(fontSize: 12, color: AppColors.inkMuted, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.verified_rounded, size: 19, color: AppColors.success),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ] else ...[
+              const Text('Inicia sesión en Loopa', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+              const SizedBox(height: 4),
+              const Text(
+                'Ingresa con tu usuario y contraseña. Tu comercio se sincroniza automáticamente y queda listo para uso sin internet.',
+                style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+            ],
             TextField(
               controller: _userCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 140),
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
                 labelText: 'Usuario',
@@ -304,6 +424,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: _passCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 140),
               obscureText: _obscurePass,
               onSubmitted: (_) => _submitLogin(),
               decoration: InputDecoration(
@@ -315,8 +436,16 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 6),
+            SwitchListTile(
+              value: _rememberPass,
+              onChanged: (v) => setState(() => _rememberPass = v),
+              title: const Text('Recordar contraseña y acceso sin internet', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+            ),
             if (_errorMsg != null) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
@@ -333,14 +462,29 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             ElevatedButton(
               onPressed: _submitting ? null : _submitLogin,
               child: _submitting
                   ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Entrar a Loopa →'),
+                  : Text(hasSaved && saved != null ? 'Continuar con ${saved.commerceName} →' : 'Entrar a Loopa →'),
             ),
-            const SizedBox(height: 14),
+            if (hasSaved) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _switchToOtherCommerce,
+                icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                label: const Text('Ingresar con otro comercio o usuario'),
+              ),
+            ] else if (_remembered != null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _useSavedCommerce,
+                icon: const Icon(Icons.storefront_outlined, size: 17),
+                label: Text('Volver a ${_remembered!.commerceName}'),
+              ),
+            ],
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12)),
@@ -350,14 +494,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Sesión protegida con aislamiento multi-tenant por comercio.',
+                      'Sesión persistente automática con respaldo offline.',
                       style: TextStyle(fontSize: 11, color: AppColors.inkMuted, fontWeight: FontWeight.w500),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             LoopaTooltip(
               message: 'Consulta tus compras con cédula y explora negocios sin iniciar sesión',
               child: OutlinedButton.icon(

@@ -6,6 +6,7 @@ import '../../../auth/presentation/screens/login_screen.dart';
 import '../widgets/loopa_clients_reports_views.dart';
 import '../widgets/loopa_management_views.dart';
 import '../widgets/loopa_pos_checkout_views.dart';
+import '../widgets/loopa_reviews_view.dart';
 
 /// Shell Principal de Loopa conectado al GatewayLoopa.
 class HomeScreen extends StatefulWidget {
@@ -18,7 +19,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final LoopaStore _store = LoopaStore.instance;
 
-  String _activeSub = 'pos'; // pos | checkout | inventario | productForm | ventas | ventaDetail | factura | clientes | clientDetail | clientForm | reportes | casos | vitrina | cambiarClave
+  String _activeSub = 'pos'; // pos | checkout | inventario | productForm | ventas | ventaDetail | factura | clientes | clientDetail | clientForm | reportes | resenas | casos | vitrina | cambiarClave
   LoopaProduct? _editingProduct;
   LoopaSale? _selectedSale;
   LoopaSale? _resumingSale;
@@ -54,15 +55,17 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
-  void _toast(String msg) {
+  void _toast(String msg, {LoopaToastType type = LoopaToastType.info}) {
     if (!mounted) return;
-    LoopaToast.show(context, msg);
+    LoopaToast.show(context, msg, type: type);
   }
 
   Future<void> _logout() async {
     await _store.logout();
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const LoginScreen(skipAutoRestore: true)),
+    );
   }
 
   int get _mobileNavIndex {
@@ -83,6 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return 3;
       case 'vitrina':
       case 'reportes':
+      case 'resenas':
       case 'casos':
       case 'cambiarClave':
         return 4;
@@ -98,29 +102,81 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isDesktop = screenW >= 1060;
+    final isTablet = screenW >= 600 && screenW < 1060;
+    final wideLayout = isDesktop || isTablet;
+    final kbBottom = MediaQuery.viewInsetsOf(context).bottom;
 
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
-      appBar: isDesktop ? null : _buildMobileAppBar(),
-      endDrawer: isDesktop ? null : _buildMobileDrawer(),
+      resizeToAvoidBottomInset: true,
+      appBar: wideLayout ? null : _buildMobileAppBar(),
+      endDrawer: wideLayout ? null : _buildMobileDrawer(),
       body: LoopaAmbientBackground(
         child: Stack(
           children: [
             SafeArea(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: isDesktop ? 1320 : 460),
+                  constraints: BoxConstraints(maxWidth: isDesktop ? 1340 : (isTablet ? 980 : 540)),
                   child: Column(
                     children: [
-                      if (isDesktop) _buildDesktopNavbar(),
+                      if (wideLayout) _buildTopNavbar(isDesktop: isDesktop, isTablet: isTablet),
+                      if (_store.isOfflineSession)
+                        Container(
+                          width: double.infinity,
+                          margin: EdgeInsets.fromLTRB(wideLayout ? 24 : 14, 8, wideLayout ? 24 : 14, 0),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.warningSoft,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.offline_bolt_rounded, size: 17, color: AppColors.warning),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'Modo sin conexión activo · Puedes cobrar con QR Nequi/Daviplata Offline y Efectivo.',
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.ink),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () async {
+                                  await _store.syncWithLoader();
+                                  _toast(
+                                    _store.isOfflineSession
+                                        ? 'Aún sin conexión al servidor'
+                                        : '¡Conexión recuperada y datos sincronizados!',
+                                  );
+                                },
+                                child: const Text('Reintentar', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                              ),
+                            ],
+                          ),
+                        ),
                       Expanded(
                         child: SingleChildScrollView(
-                          padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 14, vertical: isDesktop ? 18 : 12),
+                          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: EdgeInsets.fromLTRB(
+                            isDesktop ? 28 : (isTablet ? 20 : 14),
+                            wideLayout ? 18 : 12,
+                            isDesktop ? 28 : (isTablet ? 20 : 14),
+                            (wideLayout ? 24 : 18) + kbBottom,
+                          ),
                           child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 240),
+                            duration: const Duration(milliseconds: 280),
                             switchInCurve: Curves.easeOutCubic,
-                            child: KeyedSubtree(key: ValueKey(_activeSub), child: _buildActiveSubview(isDesktop)),
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(begin: const Offset(0, 0.018), end: Offset.zero).animate(anim),
+                                child: child,
+                              ),
+                            ),
+                            child: KeyedSubtree(key: ValueKey(_activeSub), child: _buildActiveSubview(wideLayout)),
                           ),
                         ),
                       ),
@@ -140,7 +196,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 top: 0,
                 bottom: 0,
                 right: 0,
-                width: isDesktop ? 400 : MediaQuery.sizeOf(context).width * 0.88,
+                width: wideLayout ? 400 : MediaQuery.sizeOf(context).width * 0.88,
                 child: _buildNotificationsPanel(),
               ),
             ],
@@ -154,7 +210,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: isDesktop
+      bottomNavigationBar: wideLayout || kbBottom > 0
           ? null
           : Container(
               decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppColors.borderLight, width: 1))),
@@ -444,6 +500,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
               ListTile(
+                leading: const Icon(Icons.star_outline_rounded),
+                title: const Text('QR Reseñas Google'),
+                onTap: () {
+                  Navigator.pop(context);
+                  setState(() => _activeSub = 'resenas');
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.support_agent_outlined),
                 title: const Text('Centro de Soporte'),
                 onTap: () {
@@ -484,16 +548,135 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildDesktopNavbar() {
+  Widget _buildTopNavbar({required bool isDesktop, required bool isTablet}) {
     final navItems = [
       ('pos', Icons.point_of_sale_rounded, 'POS Caja'),
       ('inventario', Icons.inventory_2_outlined, 'Productos'),
       ('ventas', Icons.receipt_long_outlined, 'Ventas'),
       ('clientes', Icons.people_outline_rounded, 'Clientes'),
       ('reportes', Icons.bar_chart_rounded, 'Reportería'),
+      ('resenas', Icons.star_outline_rounded, 'Reseñas QR'),
       ('casos', Icons.support_agent_outlined, 'Soporte'),
       ('vitrina', Icons.storefront_outlined, 'Perfil'),
     ];
+
+    final brandBlock = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const LoopaIsologoBadge(height: 36, showWordmark: false),
+        const SizedBox(width: 11),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_store.commerceName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+            Row(
+              children: [
+                CircleAvatar(radius: 3, backgroundColor: _store.isOfflineSession ? AppColors.warning : AppColors.success),
+                const SizedBox(width: 5),
+                Text(
+                  _store.isOfflineSession ? 'Modo Offline · Contingencia' : 'Comercio conectado · Loopa',
+                  style: const TextStyle(fontSize: 11, color: AppColors.inkMuted, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final navStrip = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: navItems.map((item) {
+          final active = _activeSub == item.$1;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: InkWell(
+              onTap: () => setState(() => _activeSub = item.$1),
+              borderRadius: BorderRadius.circular(12),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: EdgeInsets.symmetric(horizontal: isTablet ? 11 : 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: active ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: active ? AppColors.borderLight : Colors.transparent),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(item.$2, size: 17.5, color: active ? AppColors.ink : AppColors.inkMuted),
+                    const SizedBox(height: 2),
+                    Text(item.$3, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: active ? AppColors.ink : AppColors.inkMuted)),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+
+    final actionsRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildNotificationBell(),
+        const SizedBox(width: 8),
+        LoopaTooltip(
+          message: 'Actualizar catálogo, clientes y ventas',
+          child: OutlinedButton.icon(
+            onPressed: () async {
+              await _store.syncWithLoader();
+              _toast('Datos sincronizados correctamente');
+            },
+            icon: const Icon(Icons.sync_rounded, size: 16),
+            label: Text(isTablet ? 'Sync' : 'Sincronizar'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        LoopaTooltip(
+          message: 'Cambiar contraseña del operador',
+          child: OutlinedButton.icon(
+            onPressed: () => setState(() {
+              _passReturnSub = _activeSub == 'cambiarClave' ? _passReturnSub : _activeSub;
+              _activeSub = 'cambiarClave';
+            }),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: _activeSub == 'cambiarClave' ? AppColors.ink : Colors.white,
+              foregroundColor: _activeSub == 'cambiarClave' ? Colors.white : AppColors.ink,
+            ),
+            icon: const Icon(Icons.lock_reset_rounded, size: 16),
+            label: Text(isTablet ? 'Clave' : 'Cambiar clave'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        LoopaTooltip(
+          message: 'Cerrar sesión del comercio',
+          child: OutlinedButton(onPressed: _logout, child: const Text('Salir')),
+        ),
+      ],
+    );
+
+    if (isTablet) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+        decoration: BoxDecoration(
+          color: AppColors.scaffoldBackground.withValues(alpha: 0.92),
+          border: const Border(bottom: BorderSide(color: AppColors.borderLight)),
+        ),
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [brandBlock, actionsRow],
+            ),
+            const SizedBox(height: 8),
+            Align(alignment: Alignment.centerLeft, child: navStrip),
+          ],
+        ),
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 11),
@@ -501,97 +684,9 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              const LoopaIsologoBadge(height: 36, showWordmark: false),
-              const SizedBox(width: 11),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_store.commerceName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                  const Row(
-                    children: [
-                      CircleAvatar(radius: 3, backgroundColor: AppColors.success),
-                      SizedBox(width: 5),
-                      Text('Comercio conectado · Loopa', style: TextStyle(fontSize: 11, color: AppColors.inkMuted, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: navItems.map((item) {
-                  final active = _activeSub == item.$1;
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: InkWell(
-                      onTap: () => setState(() => _activeSub = item.$1),
-                      borderRadius: BorderRadius.circular(12),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: active ? Colors.white : Colors.transparent,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: active ? AppColors.borderLight : Colors.transparent),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(item.$2, size: 17.5, color: active ? AppColors.ink : AppColors.inkMuted),
-                            const SizedBox(height: 2),
-                            Text(item.$3, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: active ? AppColors.ink : AppColors.inkMuted)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              _buildNotificationBell(),
-              const SizedBox(width: 8),
-              LoopaTooltip(
-                message: 'Actualizar catálogo, clientes y ventas',
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    await _store.syncWithLoader();
-                    _toast('Datos sincronizados correctamente');
-                  },
-                  icon: const Icon(Icons.sync_rounded, size: 16),
-                  label: const Text('Sincronizar'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              LoopaTooltip(
-                message: 'Cambiar contraseña del operador',
-                child: OutlinedButton.icon(
-                  onPressed: () => setState(() {
-                    _passReturnSub = _activeSub == 'cambiarClave' ? _passReturnSub : _activeSub;
-                    _activeSub = 'cambiarClave';
-                  }),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: _activeSub == 'cambiarClave' ? AppColors.ink : Colors.white,
-                    foregroundColor: _activeSub == 'cambiarClave' ? Colors.white : AppColors.ink,
-                  ),
-                  icon: const Icon(Icons.lock_reset_rounded, size: 16),
-                  label: const Text('Cambiar clave'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              LoopaTooltip(
-                message: 'Cerrar sesión del comercio',
-                child: OutlinedButton(onPressed: _logout, child: const Text('Salir')),
-              ),
-            ],
-          ),
+          brandBlock,
+          Flexible(child: navStrip),
+          actionsRow,
         ],
       ),
     );
@@ -749,6 +844,12 @@ class _HomeScreenState extends State<HomeScreen> {
             _toast('Reportes actualizados');
           },
         );
+      case 'resenas':
+        return LoopaReviewsQrView(
+          store: _store,
+          isDesktop: isDesktop,
+          onToast: _toast,
+        );
       case 'casos':
         return LoopaCasesView(store: _store, isDesktop: isDesktop, onToast: _toast);
       case 'vitrina':
@@ -756,6 +857,7 @@ class _HomeScreenState extends State<HomeScreen> {
           store: _store,
           isDesktop: isDesktop,
           onToast: _toast,
+          onOpenReviewsQr: () => setState(() => _activeSub = 'resenas'),
           onOpenChangePassword: () => setState(() {
             _passReturnSub = 'vitrina';
             _activeSub = 'cambiarClave';

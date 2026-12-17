@@ -1,7 +1,49 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../services/loopa_gateway_client.dart';
 import '../utils/emv_qr_builder.dart';
+import '../utils/loopa_local_storage.dart';
+
+class SavedCommerceAccount {
+  final String username;
+  final String commerceName;
+  final String commerceId;
+  final String baseUrl;
+  final String? savedPassword;
+  final bool rememberPassword;
+  final String lastLoginIso;
+
+  const SavedCommerceAccount({
+    required this.username,
+    required this.commerceName,
+    required this.commerceId,
+    required this.baseUrl,
+    this.savedPassword,
+    this.rememberPassword = true,
+    required this.lastLoginIso,
+  });
+
+  factory SavedCommerceAccount.fromJson(Map<String, dynamic> m) => SavedCommerceAccount(
+        username: (m['username'] ?? '').toString(),
+        commerceName: (m['commerceName'] ?? 'Comercio Loopa').toString(),
+        commerceId: (m['commerceId'] ?? '').toString(),
+        baseUrl: (m['baseUrl'] ?? 'https://gate.ingedevsolutions.com').toString(),
+        savedPassword: m['savedPassword']?.toString(),
+        rememberPassword: m['rememberPassword'] != false,
+        lastLoginIso: (m['lastLoginIso'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'username': username,
+        'commerceName': commerceName,
+        'commerceId': commerceId,
+        'baseUrl': baseUrl,
+        if (rememberPassword && savedPassword != null) 'savedPassword': savedPassword,
+        'rememberPassword': rememberPassword,
+        'lastLoginIso': lastLoginIso,
+      };
+}
 
 class LoopaProduct {
   String id;
@@ -203,9 +245,13 @@ class LoopaStore extends ChangeNotifier {
   static final LoopaStore instance = LoopaStore._();
   LoopaStore._();
 
+  static const String _rememberedAccountKey = 'loopa_remembered_account_v1';
+  static const String _snapshotKey = 'loopa_offline_snapshot_v1';
+
   final LoopaGatewayClient api = LoopaGatewayClient.instance;
 
   bool isLoading = false;
+  bool isOfflineSession = false;
   String? lastError;
 
   String tenantId = '';
@@ -228,6 +274,17 @@ class LoopaStore extends ChangeNotifier {
   }
 
   String get commerceSlug => (comercioResumen['slug'] ?? '').toString().trim();
+
+  String get enlaceResena {
+    final res = parametrizacion?['resena'];
+    if (res is Map) {
+      final v = (res['enlaceResena'] ?? '').toString().trim();
+      if (v.isNotEmpty) return v;
+    }
+    return (comercioResumen['enlaceResena'] ?? '').toString().trim();
+  }
+
+  bool get hasEnlaceResena => enlaceResena.isNotEmpty;
 
   bool get isPasarelaHabilitada {
     final pas = parametrizacion?['pasarela'];
@@ -271,8 +328,9 @@ class LoopaStore extends ChangeNotifier {
   String customerAddress = '';
   String customerRegimen = 'no_responsable_iva';
 
-  // Suscripción en segundo plano para ventas QR pendientes
+  // Suscripción en segundo plano para ventas QR pendientes y renovación preventiva de token
   StreamSubscription<Map<String, dynamic>>? _sseSub;
+  Timer? _keepAliveTimer;
   final Map<String, Timer> _pendingPollers = {};
   void Function(LoopaSale sale)? onBackgroundPaymentConfirmed;
 
@@ -320,23 +378,207 @@ class LoopaStore extends ChangeNotifier {
         'efectivo',
       ];
 
+  void _startKeepAliveTimer() {
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = Timer.periodic(const Duration(minutes: 6), (_) async {
+      if (!api.isAuthenticated || isOfflineSession) return;
+      final ok = await api.refreshSession();
+      if (!ok && api.refreshTokenValue == null) {
+        // Si falló por expiración definitiva, no borramos snapshot para mantener acceso offline
+      }
+    });
+  }
+
+  Future<SavedCommerceAccount?> getRememberedAccount() async {
+    final raw = await readLocalValue(_rememberedAccountKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is Map) {
+        final acc = SavedCommerceAccount.fromJson(Map<String, dynamic>.from(parsed));
+        return acc.username.isNotEmpty ? acc : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> clearRememberedAccount() async {
+    await removeLocalValue(_rememberedAccountKey);
+  }
+
+  Future<void> _saveRememberedAccount({
+    required String baseUrl,
+    required String user,
+    required String password,
+    required bool rememberPassword,
+  }) async {
+    final acc = SavedCommerceAccount(
+      username: user.trim(),
+      commerceName: commerceName,
+      commerceId: tenantId,
+      baseUrl: baseUrl,
+      savedPassword: rememberPassword ? password : null,
+      rememberPassword: rememberPassword,
+      lastLoginIso: DateTime.now().toUtc().toIso8601String(),
+    );
+    await writeLocalValue(_rememberedAccountKey, jsonEncode(acc.toJson()));
+  }
+
+  Future<void> _saveOfflineSnapshot(List<dynamic> rawResults) async {
+    try {
+      await writeLocalValue(
+        _snapshotKey,
+        jsonEncode({
+          'tenantId': tenantId,
+          'commerceName': commerceName,
+          'username': username,
+          'parametrizacion': rawResults[0],
+          'productos': rawResults[1],
+          'ventas': rawResults[2],
+          'casos': rawResults[3],
+          'clientes': rawResults[4],
+          'reportResumen': rawResults[5],
+          'savedAt': DateTime.now().toUtc().toIso8601String(),
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<bool> _loadOfflineSnapshot() async {
+    final raw = await readLocalValue(_snapshotKey);
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final p = map['parametrizacion'];
+      if (p is Map) parametrizacion = Map<String, dynamic>.from(p);
+      final prods = (map['productos'] as List?) ?? [];
+      final vts = (map['ventas'] as List?) ?? [];
+      final cs = (map['casos'] as List?) ?? [];
+      final cls = (map['clientes'] as List?) ?? [];
+      final rep = map['reportResumen'];
+
+      products
+        ..clear()
+        ..addAll(prods.map((e) => LoopaProduct.fromGateway(Map<String, dynamic>.from(e as Map))));
+      sales
+        ..clear()
+        ..addAll(vts.map((e) => LoopaSale.fromGateway(Map<String, dynamic>.from(e as Map))));
+      cases
+        ..clear()
+        ..addAll(cs.map((e) => Map<String, dynamic>.from(e as Map)));
+      clients
+        ..clear()
+        ..addAll(cls.map((e) => LoopaClient.fromGateway(Map<String, dynamic>.from(e as Map))));
+      if (rep is Map && rep.isNotEmpty) {
+        reportResumen = Map<String, dynamic>.from(rep);
+      }
+      if (!isPasarelaHabilitada &&
+          (selectedPayMethod == 'qr_breb' || selectedPayMethod == 'pse_openpay')) {
+        selectedPayMethod = 'nequi_offline';
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Restaura la sesión persistida tras recargar página o reabrir la app.
+  Future<bool> tryRestoreSession() async {
+    final loaded = await api.loadPersistedSession();
+    if (!loaded) return false;
+
+    tenantId = api.comercioId ?? '';
+    _commerceNameFromLogin = (api.comercioNombre ?? '').trim();
+    username = (api.username ?? '').trim();
+    await _loadOfflineSnapshot();
+
+    try {
+      // Validamos sesión contra el gateway; si accessToken expiró, _send refresca automáticamente (single-flight).
+      final param = await api.getParametrizacion();
+      parametrizacion = param;
+      isOfflineSession = false;
+      await refreshAll();
+      _startSseListener();
+      _startKeepAliveTimer();
+      notifyListeners();
+      return true;
+    } on GatewayException catch (e) {
+      if (e.statusCode == 0 && (parametrizacion != null || products.isNotEmpty)) {
+        // Sin internet al reabrir pero con sesión y snapshot local válidos -> mantener en modo contingencia offline
+        isOfflineSession = true;
+        if (!isPasarelaHabilitada || isOfflineSession) {
+          if (selectedPayMethod == 'qr_breb' || selectedPayMethod == 'pse_openpay') {
+            selectedPayMethod = 'nequi_offline';
+          }
+        }
+        addNotification(
+          title: 'Sesión restaurada sin conexión',
+          message: 'Operando en modo offline con catálogo y cobros Nequi/Daviplata/Efectivo.',
+          type: 'alerta',
+        );
+        notifyListeners();
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> loginAndLoad({
     String baseUrl = 'https://gate.ingedevsolutions.com',
     required String user,
     required String password,
     String? comercioId,
+    bool rememberPassword = true,
   }) async {
     isLoading = true;
     lastError = null;
     notifyListeners();
+    final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/$'), '');
     try {
-      api.baseUrl = baseUrl.trim().replaceAll(RegExp(r'/$'), '');
+      api.baseUrl = cleanBase;
       await api.login(username: user, password: password, comercioId: comercioId);
+      isOfflineSession = false;
       tenantId = api.comercioId ?? '';
       _commerceNameFromLogin = (api.comercioNombre ?? '').trim();
       username = user.trim();
       await refreshAll();
+      await _saveRememberedAccount(
+        baseUrl: cleanBase,
+        user: username,
+        password: password,
+        rememberPassword: rememberPassword,
+      );
       _startSseListener();
+      _startKeepAliveTimer();
+    } on GatewayException catch (e) {
+      // Si no hay internet / gateway inalcanzable, validamos contra el comercio registrado offline
+      if (e.statusCode == 0) {
+        final saved = await getRememberedAccount();
+        if (saved != null &&
+            saved.username.toLowerCase() == user.trim().toLowerCase() &&
+            saved.savedPassword != null &&
+            saved.savedPassword == password) {
+          await _loadOfflineSnapshot();
+          isOfflineSession = true;
+          tenantId = saved.commerceId;
+          _commerceNameFromLogin = saved.commerceName;
+          username = saved.username;
+          if (selectedPayMethod == 'qr_breb' || selectedPayMethod == 'pse_openpay') {
+            selectedPayMethod = 'nequi_offline';
+          }
+          addNotification(
+            title: 'Acceso Offline Activado',
+            message: 'Ingresaste sin internet como ${saved.username}. Disponibles Nequi Offline, Daviplata Offline y Efectivo.',
+            type: 'alerta',
+          );
+          notifyListeners();
+          return;
+        }
+      }
+      lastError = e.toString();
+      rethrow;
     } catch (e) {
       lastError = e.toString();
       rethrow;
@@ -356,7 +598,12 @@ class LoopaStore extends ChangeNotifier {
       api.getReporteResumen().catchError((_) => <String, dynamic>{}),
     ]);
 
-    parametrizacion = results[0] as Map<String, dynamic>;
+    final fetchedParam = results[0] as Map<String, dynamic>;
+    if (fetchedParam.isNotEmpty) {
+      isOfflineSession = false;
+      parametrizacion = fetchedParam;
+      await _saveOfflineSnapshot(results);
+    }
     final cid = (parametrizacion?['comercioId'] ?? '').toString();
     if (cid.isNotEmpty) tenantId = cid;
 
@@ -370,35 +617,37 @@ class LoopaStore extends ChangeNotifier {
       if (loadedProfile.isNotEmpty) publicProfile = loadedProfile;
     }
 
-    products
-      ..clear()
-      ..addAll((results[1] as List<Map<String, dynamic>>).map(LoopaProduct.fromGateway));
+    if (fetchedParam.isNotEmpty) {
+      products
+        ..clear()
+        ..addAll((results[1] as List<Map<String, dynamic>>).map(LoopaProduct.fromGateway));
 
-    final prevPse = {
-      for (final s in sales)
-        if (s.tipoPago == 'pse_openpay' && s.qrPayload != null) s.id: s.qrPayload!,
-    };
-    sales
-      ..clear()
-      ..addAll((results[2] as List<Map<String, dynamic>>).map((raw) {
-        final s = LoopaSale.fromGateway(raw);
-        if (prevPse.containsKey(s.id) && s.estado == 'pendiente') {
-          s.tipoPago = 'pse_openpay';
-          s.qrPayload = prevPse[s.id];
-        }
-        return s;
-      }));
+      final prevPse = {
+        for (final s in sales)
+          if (s.tipoPago == 'pse_openpay' && s.qrPayload != null) s.id: s.qrPayload!,
+      };
+      sales
+        ..clear()
+        ..addAll((results[2] as List<Map<String, dynamic>>).map((raw) {
+          final s = LoopaSale.fromGateway(raw);
+          if (prevPse.containsKey(s.id) && s.estado == 'pendiente') {
+            s.tipoPago = 'pse_openpay';
+            s.qrPayload = prevPse[s.id];
+          }
+          return s;
+        }));
 
-    cases
-      ..clear()
-      ..addAll(results[3] as List<Map<String, dynamic>>);
+      cases
+        ..clear()
+        ..addAll(results[3] as List<Map<String, dynamic>>);
 
-    clients
-      ..clear()
-      ..addAll((results[4] as List<Map<String, dynamic>>).map(LoopaClient.fromGateway));
+      clients
+        ..clear()
+        ..addAll((results[4] as List<Map<String, dynamic>>).map(LoopaClient.fromGateway));
 
-    final rep = results[5] as Map<String, dynamic>;
-    if (rep.isNotEmpty) reportResumen = rep;
+      final rep = results[5] as Map<String, dynamic>;
+      if (rep.isNotEmpty) reportResumen = rep;
+    }
 
     _syncSmartNotifications();
     notifyListeners();
@@ -748,15 +997,60 @@ class LoopaStore extends ChangeNotifier {
     final inlineCliente = _buildInlineCustomerPayload();
     final chosenClientId = selectedClientId;
 
-    final res = await api.createVenta(
-      tipoPago: gatewayMethod,
-      items: itemsPayload,
-      montoMinor: montoMinor,
-      propinaMinor: propinaMinor,
-      efectivoRecibidoMinor: efectivoMinor,
-      clienteId: chosenClientId,
-      cliente: inlineCliente,
-    );
+    Map<String, dynamic> res;
+    try {
+      res = await api.createVenta(
+        tipoPago: gatewayMethod,
+        items: itemsPayload,
+        montoMinor: montoMinor,
+        propinaMinor: propinaMinor,
+        efectivoRecibidoMinor: efectivoMinor,
+        clienteId: chosenClientId,
+        cliente: inlineCliente,
+      );
+    } on GatewayException catch (e) {
+      if (e.statusCode == 0 && selectedPayMethod == 'efectivo') {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        final suffix = ts.toString().substring(ts.toString().length - 8);
+        final itemsCopy = cart
+            .map((i) => {
+                  'productoId': i.productId,
+                  'descripcion': i.name,
+                  'cantidad': i.qty,
+                  'subtotalMinor': (i.price * i.qty * 100).round(),
+                })
+            .toList();
+        final cashSale = LoopaSale(
+          id: 'offline_cash_$ts',
+          codigo: 'EF-$suffix',
+          estado: 'pagado',
+          tipoPago: 'efectivo',
+          subtotal: totalCop,
+          impuestos: 0,
+          total: totalCop,
+          items: itemsCopy,
+          clienteId: chosenClientId,
+          clienteNombre: customerName.trim().isNotEmpty ? customerName.trim() : null,
+        );
+        sales.insert(0, cashSale);
+        if (keepSeparateManualAfterCart) {
+          cart.clear();
+          cashReceived = 0;
+        } else {
+          clearCart();
+          clearCustomerDraft();
+        }
+        addNotification(
+          title: 'Cobro Efectivo (Modo Offline) ${cashSale.codigo}',
+          message: '${formatCOP(cashSale.total)} · Guardado localmente sin conexión.',
+          type: 'pago',
+          saleId: cashSale.id,
+        );
+        notifyListeners();
+        return cashSale;
+      }
+      rethrow;
+    }
 
     final created = LoopaSale.fromGateway(res);
     if (selectedPayMethod == 'pse_openpay') {
@@ -1209,11 +1503,44 @@ class LoopaStore extends ChangeNotifier {
       newPassword: newPassword,
       confirmPassword: confirmPassword,
     );
+    final saved = await getRememberedAccount();
+    if (saved != null && saved.username.toLowerCase() == username.toLowerCase() && saved.rememberPassword) {
+      await _saveRememberedAccount(
+        baseUrl: api.baseUrl,
+        user: username,
+        password: newPassword,
+        rememberPassword: true,
+      );
+    }
     addNotification(
       title: 'Contraseña actualizada',
       message: 'Tu clave de operador fue actualizada correctamente.',
       type: 'sistema',
     );
+  }
+
+  Future<String?> saveEnlaceResena(String? url) async {
+    final res = await api.updateReviewLink(url);
+    final saved = (res['enlaceResena'] ?? '').toString().trim();
+    parametrizacion ??= {};
+    parametrizacion!['resena'] = {
+      'habilitada': saved.isNotEmpty,
+      'enlaceResena': saved.isEmpty ? null : saved,
+    };
+    final com = parametrizacion!['comercio'];
+    if (com is Map) {
+      final copy = Map<String, dynamic>.from(com);
+      copy['enlaceResena'] = saved.isEmpty ? null : saved;
+      parametrizacion!['comercio'] = copy;
+    }
+    addNotification(
+      title: saved.isNotEmpty ? 'QR de Reseñas Google actualizado' : 'Enlace de reseñas limpiado',
+      message: saved.isNotEmpty ? saved : 'El comercio ya no muestra enlace de reseñas.',
+      type: 'sistema',
+    );
+    notifyListeners();
+    refreshAll();
+    return saved.isEmpty ? null : saved;
   }
 
   Future<void> loadPublicProfile(String slug) async {
@@ -1235,13 +1562,18 @@ class LoopaStore extends ChangeNotifier {
     }
   }
 
-  Future<void> logout() async {
+  Future<void> logout({bool forgetRemembered = false}) async {
     _sseSub?.cancel();
+    _keepAliveTimer?.cancel();
     for (final t in _pendingPollers.values) {
       t.cancel();
     }
     _pendingPollers.clear();
     await api.logout();
+    if (forgetRemembered) {
+      await clearRememberedAccount();
+    }
+    isOfflineSession = false;
     tenantId = '';
     _commerceNameFromLogin = '';
     username = '';

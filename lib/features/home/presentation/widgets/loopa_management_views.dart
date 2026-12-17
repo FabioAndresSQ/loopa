@@ -1243,7 +1243,7 @@ class _LoopaSaleDetailViewState extends State<LoopaSaleDetailView> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  Expanded(child: TextField(controller: _codeCtrl, decoration: const InputDecoration(labelText: 'Editar Código'))),
+                  Expanded(child: TextField(controller: _codeCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Editar Código'))),
                   const SizedBox(width: 8),
                   LoopaTooltip(
                     message: 'Guardar nuevo código de comprobante',
@@ -1396,17 +1396,17 @@ class _LoopaInvoiceViewState extends State<LoopaInvoiceView> {
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        Expanded(flex: 3, child: TextField(controller: _numCtrl, decoration: const InputDecoration(labelText: 'Número Identificación'))),
+                        Expanded(flex: 3, child: TextField(controller: _numCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Número Identificación'))),
                         if (_tipoId == 'NIT') ...[
                           const SizedBox(width: 8),
-                          Expanded(flex: 1, child: TextField(controller: _dvCtrl, decoration: const InputDecoration(labelText: 'DV'))),
+                          Expanded(flex: 1, child: TextField(controller: _dvCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'DV'))),
                         ],
                       ],
                     ),
                     const SizedBox(height: 8),
-                    TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nombre o Razón Social')),
+                    TextField(controller: _nameCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Nombre o Razón Social')),
                     const SizedBox(height: 8),
-                    TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Correo Electrónico')),
+                    TextField(controller: _emailCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Correo Electrónico')),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
                       initialValue: _regimen,
@@ -1471,9 +1471,9 @@ class _LoopaCasesViewState extends State<LoopaCasesView> {
           const SizedBox(height: 4),
           Text('Nueva solicitud · ${s.commerceName}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           const SizedBox(height: 14),
-          TextField(controller: _asunto, decoration: const InputDecoration(labelText: 'Asunto o tema')),
+          TextField(controller: _asunto, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Asunto o tema')),
           const SizedBox(height: 10),
-          TextField(controller: _desc, maxLines: 3, decoration: const InputDecoration(labelText: 'Describe tu solicitud con detalle')),
+          TextField(controller: _desc, maxLines: 3, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Describe tu solicitud con detalle')),
           const SizedBox(height: 12),
           const Text('Prioridad', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.inkMuted)),
           const SizedBox(height: 6),
@@ -1609,6 +1609,7 @@ class LoopaVitrinaView extends StatefulWidget {
   final bool isDesktop;
   final void Function(String msg) onToast;
   final VoidCallback? onOpenChangePassword;
+  final VoidCallback? onOpenReviewsQr;
 
   const LoopaVitrinaView({
     super.key,
@@ -1616,6 +1617,7 @@ class LoopaVitrinaView extends StatefulWidget {
     this.isDesktop = false,
     required this.onToast,
     this.onOpenChangePassword,
+    this.onOpenReviewsQr,
   });
 
   @override
@@ -1742,6 +1744,45 @@ class _LoopaVitrinaViewState extends State<LoopaVitrinaView> {
               true,
             ),
           ],
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.borderLight),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+                  child: Icon(Icons.star_rounded, size: 18, color: s.hasEnlaceResena ? AppColors.warning : AppColors.inkSoft),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('QR de Reseñas Google (enlace_resena)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                      Text(
+                        s.hasEnlaceResena ? s.enlaceResena : 'Sin configurar en parametrización',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.onOpenReviewsQr != null)
+                  OutlinedButton.icon(
+                    onPressed: widget.onOpenReviewsQr,
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 15),
+                    label: Text(s.hasEnlaceResena ? 'Ver QR' : 'Configurar'),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1756,7 +1797,7 @@ class _LoopaVitrinaViewState extends State<LoopaVitrinaView> {
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: TextField(controller: _slugCtrl, decoration: const InputDecoration(hintText: 'Ej. panaderia-el-trigo'))),
+              Expanded(child: TextField(controller: _slugCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(hintText: 'Ej. panaderia-el-trigo'))),
               const SizedBox(width: 8),
               LoopaTooltip(
                 message: 'Consultar vitrina pública en GatewayLoopa',

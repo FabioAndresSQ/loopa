@@ -5,7 +5,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/state/loopa_store.dart';
 import '../../../../core/utils/emv_qr_builder.dart';
+import '../../../../core/utils/loopa_url_opener.dart';
 import '../../../../ui/widgets/loopa_logo_loader.dart';
+import '../../../../ui/widgets/loopa_qr_zoom.dart';
 
 /// Vista POS conectada al GatewayLoopa.
 /// El modo por defecto es Monto Directo; también permite seleccionar productos del catálogo.
@@ -589,8 +591,9 @@ class _LoopaPosViewState extends State<LoopaPosView> {
     final s = widget.store;
     final total = s.cartTotal;
 
+    final allowOnline = s.isPasarelaHabilitada && !s.isOfflineSession;
     final payOptions = <_PayOptItem>[
-      if (s.isPasarelaHabilitada) ...[
+      if (allowOnline) ...[
         const _PayOptItem('qr_breb', 'Bre-B QR', 'Pasarela · Tiempo real', Icons.qr_code_2_rounded),
         const _PayOptItem('pse_openpay', 'PSE Openpay', 'QR Enlace Pasarela', Icons.account_balance_rounded),
       ],
@@ -759,26 +762,95 @@ class _LoopaPosViewState extends State<LoopaPosView> {
               ),
           ],
           const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12)),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Total a Cobrar', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                Text(s.formatCOP(total), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-              ],
+          if (total <= 0) ...[
+            const Text(
+              'Cobro rápido sugerido (1 toque):',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.inkMuted),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [10000, 20000, 50000, 100000].map((preset) {
+                return InkWell(
+                  onTap: () => s.setManualAmount(preset.toDouble()),
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppColors.borderStrong),
+                    ),
+                    child: Text(
+                      '+ ${s.formatCOP(preset)}',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.ink),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 8),
+          ],
+          LoopaStaggeredEntrance(
+            delayMs: 40,
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14)),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Total a Cobrar', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800)),
+                      Text('Listo para facturar y generar QR', style: TextStyle(fontSize: 10.5, color: AppColors.inkMuted)),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(s.formatCOP(total), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                      if (total > 0) ...[
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: widget.onOpenCheckout,
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(color: AppColors.ink, borderRadius: BorderRadius.circular(999)),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bolt_rounded, size: 13, color: Colors.white),
+                                SizedBox(width: 3),
+                                Text('Cobrar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
-          if (!s.isPasarelaHabilitada)
+          if (!allowOnline)
             Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10)),
-              child: const Text(
-                'Medios disponibles para este comercio: QR Offline (Nequi / Daviplata) y Efectivo',
-                style: TextStyle(fontSize: 11, color: AppColors.inkMuted, fontWeight: FontWeight.w600),
+              decoration: BoxDecoration(color: s.isOfflineSession ? AppColors.warningSoft : AppColors.surface, borderRadius: BorderRadius.circular(10)),
+              child: Text(
+                s.isOfflineSession
+                    ? 'Modo sin internet: disponibles QR Nequi/Daviplata Offline y Efectivo.'
+                    : 'Medios disponibles para este comercio: QR Offline (Nequi / Daviplata) y Efectivo',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: s.isOfflineSession ? AppColors.warning : AppColors.inkMuted,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           GridView.builder(
@@ -934,6 +1006,7 @@ class _LoopaPosViewState extends State<LoopaPosView> {
                   flex: 6,
                   child: TextField(
                     controller: _docNumCtrl,
+                    scrollPadding: const EdgeInsets.only(bottom: 140),
                     onChanged: (v) {
                       s.selectedClientId = null;
                       s.customerDocNum = v.trim();
@@ -947,6 +1020,7 @@ class _LoopaPosViewState extends State<LoopaPosView> {
                     flex: 2,
                     child: TextField(
                       controller: _dvCtrl,
+                      scrollPadding: const EdgeInsets.only(bottom: 140),
                       onChanged: (v) => s.customerDv = v.trim(),
                       decoration: const InputDecoration(labelText: 'DV'),
                     ),
@@ -957,6 +1031,7 @@ class _LoopaPosViewState extends State<LoopaPosView> {
             const SizedBox(height: 8),
             TextField(
               controller: _nameCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 140),
               onChanged: (v) {
                 s.selectedClientId = null;
                 s.customerName = v.trim();
@@ -969,6 +1044,7 @@ class _LoopaPosViewState extends State<LoopaPosView> {
                 Expanded(
                   child: TextField(
                     controller: _phoneCtrl,
+                    scrollPadding: const EdgeInsets.only(bottom: 140),
                     onChanged: (v) {
                       s.selectedClientId = null;
                       s.customerPhone = v.trim();
@@ -980,6 +1056,7 @@ class _LoopaPosViewState extends State<LoopaPosView> {
                 Expanded(
                   child: TextField(
                     controller: _emailCtrl,
+                    scrollPadding: const EdgeInsets.only(bottom: 140),
                     onChanged: (v) {
                       s.selectedClientId = null;
                       s.customerEmail = v.trim();
@@ -1412,15 +1489,14 @@ class _LoopaCheckoutViewState extends State<LoopaCheckoutView> {
                           Text('${s.commerceName} · Solo lectura (monto y destino inmutables)', style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted)),
                           const SizedBox(height: 14),
                           if (_sale!.qrPayload != null)
-                            Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.borderStrong)),
-                              child: QrImageView(
+                            LoopaStaggeredEntrance(
+                              delayMs: 60,
+                              child: LoopaZoomableQrBox(
                                 data: _sale!.qrPayload!,
-                                version: QrVersions.auto,
-                                size: 192,
-                                eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.ink),
-                                dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.ink),
+                                size: 196,
+                                title: isDaviplata ? 'QR Daviplata Offline' : 'QR Nequi Offline',
+                                subtitle: '${s.commerceName} · ${s.formatCOP(_sale!.total)} · Celular 3503752816',
+                                badge: isDaviplata ? 'DAVIPLATA OFFLINE' : 'NEQUI OFFLINE',
                               ),
                             ),
                           const SizedBox(height: 14),
@@ -1514,15 +1590,15 @@ class _LoopaCheckoutViewState extends State<LoopaCheckoutView> {
                           ],
                           const SizedBox(height: 14),
                           if (_sale!.qrPayload != null && _sale!.qrPayload!.isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.borderStrong)),
-                              child: QrImageView(
+                            LoopaStaggeredEntrance(
+                              delayMs: 60,
+                              child: LoopaZoomableQrBox(
                                 data: _sale!.qrPayload!,
-                                version: QrVersions.auto,
-                                size: 185,
-                                eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.ink),
-                                dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.ink),
+                                size: 192,
+                                title: (_sale!.qrPayload ?? '').startsWith('http') ? 'QR Enlace PSE Openpay' : 'QR Dinámico Bre-B',
+                                subtitle: '${s.commerceName} · ${s.formatCOP(_sale!.total)} · Venta ${_sale!.codigo}',
+                                badge: (_sale!.qrPayload ?? '').startsWith('http') ? 'PSE OPENPAY' : 'BRE-B TIEMPO REAL',
+                                onOpenExternal: (_sale!.qrPayload ?? '').startsWith('http') ? () => openExternalUrl(_sale!.qrPayload!) : null,
                               ),
                             )
                           else ...[
@@ -1704,6 +1780,133 @@ class _LoopaCheckoutViewState extends State<LoopaCheckoutView> {
               ),
             ],
           ),
+          if (s.hasEnlaceResena) ...[
+            const SizedBox(height: 16),
+            LoopaStaggeredEntrance(
+              delayMs: 120,
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.borderLight),
+                ),
+                child: Row(
+                  children: [
+                    InkWell(
+                      onTap: () => LoopaQrZoom.open(
+                        context,
+                        data: s.enlaceResena,
+                        title: 'Reseñas Google · ${s.commerceName}',
+                        subtitle: 'El cliente puede escanear el código QR o usar NFC para calificar en Google.',
+                        badge: 'GOOGLE RESEÑAS',
+                        showNfcHint: true,
+                        onOpenExternal: () => openExternalUrl(s.enlaceResena),
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Stack(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: AppColors.borderStrong),
+                            ),
+                            child: QrImageView(
+                              data: s.enlaceResena,
+                              version: QrVersions.auto,
+                              size: 84,
+                              eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.ink),
+                              dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.ink),
+                            ),
+                          ),
+                          Positioned(
+                            right: 3,
+                            bottom: 3,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(color: AppColors.ink, borderRadius: BorderRadius.circular(999)),
+                              child: const Icon(Icons.zoom_out_map_rounded, size: 11, color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.star_rounded, size: 15, color: AppColors.warning),
+                              SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Invita a dejar tu reseña en Google',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          const Text(
+                            'Toca el QR para ampliarlo o comparte por NFC / enlace.',
+                            style: TextStyle(fontSize: 11, color: AppColors.inkMuted),
+                          ),
+                          const SizedBox(height: 5),
+                          const LoopaNfcWaveBadge(label: 'Compatible QR + NFC'),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () => LoopaQrZoom.open(
+                                  context,
+                                  data: s.enlaceResena,
+                                  title: 'Reseñas Google · ${s.commerceName}',
+                                  subtitle: 'Pide al cliente escanear el código QR o acercar el celular con NFC.',
+                                  badge: 'GOOGLE RESEÑAS',
+                                  showNfcHint: true,
+                                  onOpenExternal: () => openExternalUrl(s.enlaceResena),
+                                ),
+                                style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                                icon: const Icon(Icons.zoom_out_map_rounded, size: 13),
+                                label: const Text('Ampliar QR', style: TextStyle(fontSize: 11)),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  final ok = openExternalUrl(s.enlaceResena);
+                                  if (!ok) {
+                                    Clipboard.setData(ClipboardData(text: s.enlaceResena));
+                                  }
+                                  widget.onToast(ok ? 'Abriendo Google Reseñas' : 'Enlace de reseñas copiado');
+                                },
+                                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                                icon: const Icon(Icons.open_in_new_rounded, size: 13),
+                                label: const Text('Abrir', style: TextStyle(fontSize: 11)),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: s.enlaceResena));
+                                  widget.onToast('Enlace de reseñas copiado');
+                                },
+                                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                                icon: const Icon(Icons.copy_rounded, size: 13),
+                                label: const Text('Copiar', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1940,18 +2143,18 @@ class _LoopaCheckoutViewState extends State<LoopaCheckoutView> {
                     const SizedBox(width: 6),
                     Expanded(
                       flex: 6,
-                      child: TextField(controller: _qrDocCtrl, decoration: const InputDecoration(labelText: 'Cédula / NIT')),
+                      child: TextField(controller: _qrDocCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Cédula / NIT')),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                TextField(controller: _qrNameCtrl, decoration: const InputDecoration(labelText: 'Nombre completo')),
+                TextField(controller: _qrNameCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Nombre completo')),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Expanded(child: TextField(controller: _qrPhoneCtrl, decoration: const InputDecoration(labelText: 'WhatsApp'))),
+                    Expanded(child: TextField(controller: _qrPhoneCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'WhatsApp'))),
                     const SizedBox(width: 6),
-                    Expanded(child: TextField(controller: _qrEmailCtrl, decoration: const InputDecoration(labelText: 'Correo'))),
+                    Expanded(child: TextField(controller: _qrEmailCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Correo'))),
                   ],
                 ),
                 SwitchListTile(

@@ -1,10 +1,14 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/loopa_gateway_client.dart';
 import '../../../../core/state/loopa_store.dart';
+import '../../../../core/utils/loopa_url_opener.dart';
 import '../../../../ui/widgets/loopa_city_picker.dart';
 import '../../../../ui/widgets/loopa_logo_loader.dart';
+import '../../../../ui/widgets/loopa_qr_zoom.dart';
 
 /// Portal Público sin Login (ruta /cliente):
 /// 1) Consulta por cédula de perfil, puntos y compras verificadas across Loopa.
@@ -176,29 +180,40 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
+    final w = MediaQuery.sizeOf(context).width;
+    final kbBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final isDesktop = w >= 1000;
+    final isTablet = w >= 600 && w < 1000;
+    final wideLayout = isDesktop || isTablet;
 
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
+      resizeToAvoidBottomInset: true,
       body: LoopaAmbientBackground(
         child: Stack(
           children: [
             SafeArea(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: isDesktop ? 1220 : 470),
+                  constraints: BoxConstraints(maxWidth: isDesktop ? 1220 : (isTablet ? 900 : 520)),
                   child: Column(
                     children: [
-                      _buildTopBar(isDesktop),
+                      _buildTopBar(wideLayout),
                       Expanded(
                         child: SingleChildScrollView(
-                          padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 14, vertical: isDesktop ? 20 : 12),
+                          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: EdgeInsets.fromLTRB(
+                            wideLayout ? 28 : 14,
+                            wideLayout ? 20 : 12,
+                            wideLayout ? 28 : 14,
+                            (wideLayout ? 28 : 20) + kbBottom,
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildHeroHeader(isDesktop),
+                              LoopaStaggeredEntrance(delayMs: 20, child: _buildHeroHeader(wideLayout)),
                               const SizedBox(height: 16),
-                              _buildTabSwitcher(),
+                              LoopaStaggeredEntrance(delayMs: 70, child: _buildTabSwitcher()),
                               const SizedBox(height: 16),
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 340),
@@ -206,9 +221,9 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
                                 child: KeyedSubtree(
                                   key: ValueKey('tab_$_tab'),
                                   child: switch (_tab) {
-                                    0 => _buildConsultaView(isDesktop),
-                                    1 => _buildWizardView(isDesktop),
-                                    _ => _buildComerciosView(isDesktop),
+                                    0 => _buildConsultaView(wideLayout),
+                                    1 => _buildWizardView(wideLayout),
+                                    _ => _buildComerciosView(wideLayout),
                                   },
                                 ),
                               ),
@@ -734,8 +749,8 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
               onChanged: (v) => setState(() => _tipoId = v ?? 'CC'),
               decoration: const InputDecoration(labelText: 'Tipo Documento'),
             );
-            final docField = TextField(controller: _docSearchCtrl, decoration: const InputDecoration(labelText: 'Cédula o NIT'));
-            final dvField = TextField(controller: _dvCtrl, decoration: const InputDecoration(labelText: 'DV'));
+            final docField = TextField(controller: _docSearchCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Cédula o NIT'));
+            final dvField = TextField(controller: _dvCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'DV'));
             if (narrow) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -770,17 +785,17 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
         const SizedBox(height: 10),
         Row(
           children: [
-            Expanded(child: TextField(controller: _nombreCtrl, decoration: const InputDecoration(labelText: 'Nombre o Razón Social'))),
+            Expanded(child: TextField(controller: _nombreCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Nombre o Razón Social'))),
             const SizedBox(width: 8),
-            Expanded(child: TextField(controller: _apellidoCtrl, decoration: const InputDecoration(labelText: 'Apellido'))),
+            Expanded(child: TextField(controller: _apellidoCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Apellido'))),
           ],
         ),
         const SizedBox(height: 10),
         Row(
           children: [
-            Expanded(child: TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Correo para recibir facturas'))),
+            Expanded(child: TextField(controller: _emailCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Correo para recibir facturas'))),
             const SizedBox(width: 8),
-            Expanded(child: TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'WhatsApp / Celular'))),
+            Expanded(child: TextField(controller: _phoneCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'WhatsApp / Celular'))),
           ],
         ),
       ],
@@ -797,7 +812,7 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
               initialValue: _cityCtrl.text,
               onChanged: (v) => setState(() => _cityCtrl.text = v),
             );
-            final addrField = TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'Dirección completa'));
+            final addrField = TextField(controller: _addrCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Dirección completa'));
             if (narrow) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -892,6 +907,112 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
                 if ((com['descripcion'] ?? '').toString().isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text((com['descripcion'] ?? '').toString(), style: const TextStyle(fontSize: 13)),
+                ],
+                if ((com['enlaceResena'] ?? '').toString().isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.borderLight),
+                    ),
+                    child: Wrap(
+                      spacing: 14,
+                      runSpacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        InkWell(
+                          onTap: () => LoopaQrZoom.open(
+                            context,
+                            data: com['enlaceResena'].toString(),
+                            title: 'Reseñas Google · ${com['nombre'] ?? 'Comercio Loopa'}',
+                            subtitle: 'Escanea este código QR o acerca tu celular por NFC para dejar una reseña en Google.',
+                            badge: 'GOOGLE RESEÑAS',
+                            showNfcHint: true,
+                            onOpenExternal: () => openExternalUrl(com['enlaceResena'].toString()),
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Stack(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.borderStrong),
+                                ),
+                                child: QrImageView(
+                                  data: com['enlaceResena'].toString(),
+                                  version: QrVersions.auto,
+                                  size: 96,
+                                  eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.ink),
+                                  dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.ink),
+                                ),
+                              ),
+                              Positioned(
+                                right: 4,
+                                bottom: 4,
+                                child: Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: BoxDecoration(color: AppColors.ink, borderRadius: BorderRadius.circular(999)),
+                                  child: const Icon(Icons.zoom_out_map_rounded, size: 11, color: Colors.white),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(
+                          width: isDesktop ? 420 : 250,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const LoopaNfcWaveBadge(label: 'Compatible con QR y NFC'),
+                              const SizedBox(height: 6),
+                              const Row(
+                                children: [
+                                  Icon(Icons.star_rounded, size: 16, color: AppColors.warning),
+                                  SizedBox(width: 5),
+                                  Text('RESEÑAS EN GOOGLE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.warning)),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Califica o consulta las reseñas de ${com['nombre'] ?? 'este comercio'}',
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  ElevatedButton.icon(
+                                    onPressed: () {
+                                      final url = com['enlaceResena'].toString();
+                                      if (!openExternalUrl(url)) {
+                                        Clipboard.setData(ClipboardData(text: url));
+                                        LoopaToast.show(context, 'Enlace de reseñas copiado al portapapeles', type: LoopaToastType.success);
+                                      }
+                                    },
+                                    icon: const Icon(Icons.rate_review_outlined, size: 16),
+                                    label: const Text('Dejar / Ver Reseñas'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      Clipboard.setData(ClipboardData(text: com['enlaceResena'].toString()));
+                                      LoopaToast.show(context, 'Enlace de reseñas copiado', type: LoopaToastType.success);
+                                    },
+                                    icon: const Icon(Icons.copy_rounded, size: 15),
+                                    label: const Text('Copiar Link'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
                 const Divider(height: 24),
                 Text('CATÁLOGO DE PRODUCTOS (${prods.length})', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.inkMuted)),
@@ -1060,10 +1181,28 @@ class _PublicClientPortalScreenState extends State<PublicClientPortalScreen>
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                                decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(999)),
-                                child: Text('${prods.length} productos', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                              Wrap(
+                                spacing: 6,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                    decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(999)),
+                                    child: Text('${prods.length} productos', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                  ),
+                                  if ((c['enlaceResena'] ?? '').toString().isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                      decoration: BoxDecoration(color: AppColors.warningSoft, borderRadius: BorderRadius.circular(999)),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.star_rounded, size: 11, color: AppColors.warning),
+                                          SizedBox(width: 2),
+                                          Text('Google', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.warning)),
+                                        ],
+                                      ),
+                                    ),
+                                ],
                               ),
                               const Text('Ver catálogo →', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.ink)),
                             ],

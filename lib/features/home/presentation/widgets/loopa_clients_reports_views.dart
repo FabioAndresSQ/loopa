@@ -449,17 +449,17 @@ class _LoopaClientFormViewState extends State<LoopaClientFormView> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(child: TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nombre o Razón Social'))),
+                      Expanded(child: TextField(controller: _nameCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Nombre o Razón Social'))),
                       const SizedBox(width: 8),
-                      Expanded(child: TextField(controller: _lastCtrl, decoration: const InputDecoration(labelText: 'Apellido (opcional)'))),
+                      Expanded(child: TextField(controller: _lastCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Apellido (opcional)'))),
                     ],
                   ),
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(child: TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Correo Electrónico'))),
+                      Expanded(child: TextField(controller: _emailCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Correo Electrónico'))),
                       const SizedBox(width: 8),
-                      Expanded(child: TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp'))),
+                      Expanded(child: TextField(controller: _phoneCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp'))),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -470,7 +470,7 @@ class _LoopaClientFormViewState extends State<LoopaClientFormView> {
                         initialValue: _cityValue,
                         onChanged: (v) => _cityValue = v,
                       );
-                      final addrField = TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'Dirección'));
+                      final addrField = TextField(controller: _addrCtrl, scrollPadding: const EdgeInsets.only(bottom: 140), decoration: const InputDecoration(labelText: 'Dirección'));
                       if (narrow) {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,

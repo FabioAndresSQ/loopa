@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:http/http.dart' as http;
+import '../utils/loopa_local_storage.dart';
 
 class GatewayException implements Exception {
   final int statusCode;
@@ -20,14 +21,57 @@ class LoopaGatewayClient {
   LoopaGatewayClient._();
   static final LoopaGatewayClient instance = LoopaGatewayClient._();
 
+  static const String _sessionKey = 'loopa_auth_session_v1';
+
   String baseUrl = 'https://gate.ingedevsolutions.com';
   String? accessToken;
   String? refreshTokenValue;
   String? comercioId;
   String? comercioNombre;
   String? username;
+  Future<bool>? _refreshInFlight;
 
   bool get isAuthenticated => accessToken != null && accessToken!.isNotEmpty;
+
+  Future<void> persistSession() async {
+    if (!isAuthenticated && (refreshTokenValue == null || refreshTokenValue!.isEmpty)) {
+      await removeLocalValue(_sessionKey);
+      return;
+    }
+    await writeLocalValue(
+      _sessionKey,
+      jsonEncode({
+        'baseUrl': baseUrl,
+        'accessToken': accessToken,
+        'refreshToken': refreshTokenValue,
+        'comercioId': comercioId,
+        'comercioNombre': comercioNombre,
+        'username': username,
+        'savedAt': DateTime.now().toUtc().toIso8601String(),
+      }),
+    );
+  }
+
+  Future<bool> loadPersistedSession() async {
+    final raw = await readLocalValue(_sessionKey);
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      final m = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final savedBase = (m['baseUrl'] ?? '').toString().trim();
+      final savedAccess = (m['accessToken'] ?? '').toString().trim();
+      final savedRefresh = (m['refreshToken'] ?? '').toString().trim();
+      if (savedAccess.isEmpty && savedRefresh.isEmpty) return false;
+      if (savedBase.isNotEmpty) baseUrl = savedBase;
+      accessToken = savedAccess.isNotEmpty ? savedAccess : null;
+      refreshTokenValue = savedRefresh.isNotEmpty ? savedRefresh : null;
+      comercioId = m['comercioId']?.toString();
+      comercioNombre = m['comercioNombre']?.toString();
+      username = m['username']?.toString();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   String generateIdempotencyKey([String prefix = 'loopa']) {
     final ts = DateTime.now().millisecondsSinceEpoch;
@@ -62,24 +106,28 @@ class LoopaGatewayClient {
     final headers = _headers(auth: auth, idempotencyKey: idempotencyKey);
 
     http.Response res;
-    switch (method) {
-      case 'GET':
-        res = await http.get(uri, headers: headers);
-        break;
-      case 'POST':
-        res = await http.post(uri, headers: headers, body: encoded);
-        break;
-      case 'PUT':
-        res = await http.put(uri, headers: headers, body: encoded);
-        break;
-      case 'PATCH':
-        res = await http.patch(uri, headers: headers, body: encoded);
-        break;
-      case 'DELETE':
-        res = await http.delete(uri, headers: headers);
-        break;
-      default:
-        throw ArgumentError('Método HTTP no soportado: $method');
+    try {
+      switch (method) {
+        case 'GET':
+          res = await http.get(uri, headers: headers).timeout(const Duration(seconds: 22));
+          break;
+        case 'POST':
+          res = await http.post(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 22));
+          break;
+        case 'PUT':
+          res = await http.put(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 22));
+          break;
+        case 'PATCH':
+          res = await http.patch(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 22));
+          break;
+        case 'DELETE':
+          res = await http.delete(uri, headers: headers).timeout(const Duration(seconds: 22));
+          break;
+        default:
+          throw ArgumentError('Método HTTP no soportado: $method');
+      }
+    } catch (e) {
+      throw GatewayException(0, 'network_error', 'Sin conexión al servidor ($e)');
     }
 
     if (res.statusCode == 401 && auth && retryOn401 && refreshTokenValue != null) {
@@ -146,12 +194,17 @@ class LoopaGatewayClient {
     this.comercioId = (data['comercio_id'] ?? comercioId ?? '').toString();
     comercioNombre = data['comercio_nombre']?.toString();
     this.username = username.trim();
+    await persistSession();
     return data;
   }
 
-  /// POST /api/v1/auth/refresh
+  /// POST /api/v1/auth/refresh con exclusión mutua (single-flight)
+  /// para evitar que múltiples llamadas paralelas roten dos veces el mismo refresh token.
   Future<bool> refreshSession() async {
-    if (refreshTokenValue == null) return false;
+    if (refreshTokenValue == null || refreshTokenValue!.isEmpty) return false;
+    if (_refreshInFlight != null) return _refreshInFlight!;
+    final completer = Completer<bool>();
+    _refreshInFlight = completer.future;
     try {
       final data = await _send(
         'POST',
@@ -162,11 +215,24 @@ class LoopaGatewayClient {
       ) as Map<String, dynamic>;
       accessToken = data['access_token']?.toString();
       refreshTokenValue = data['refresh_token']?.toString();
-      return accessToken != null;
-    } catch (_) {
-      accessToken = null;
-      refreshTokenValue = null;
+      await persistSession();
+      final ok = accessToken != null && accessToken!.isNotEmpty;
+      completer.complete(ok);
+      return ok;
+    } on GatewayException catch (e) {
+      // Solo descartamos tokens si el gateway rechazó explícitamente el refresh (401/403), nunca por error temporal de red
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        accessToken = null;
+        refreshTokenValue = null;
+        await removeLocalValue(_sessionKey);
+      }
+      completer.complete(false);
       return false;
+    } catch (_) {
+      completer.complete(false);
+      return false;
+    } finally {
+      _refreshInFlight = null;
     }
   }
 
@@ -185,12 +251,24 @@ class LoopaGatewayClient {
     accessToken = null;
     refreshTokenValue = null;
     comercioId = null;
+    comercioNombre = null;
     username = null;
+    await removeLocalValue(_sessionKey);
   }
 
   /// GET /api/v1/comercio/parametrizacion
   Future<Map<String, dynamic>> getParametrizacion() async {
     final data = await _send('GET', '/api/v1/comercio/parametrizacion');
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  /// PUT /api/v1/comercio/resena (actualiza enlace_resena en parametrización / respaldo comercio)
+  Future<Map<String, dynamic>> updateReviewLink(String? enlaceResena) async {
+    final data = await _send(
+      'PUT',
+      '/api/v1/comercio/resena',
+      body: {'enlaceResena': enlaceResena?.trim()},
+    );
     return Map<String, dynamic>.from(data as Map);
   }
 
